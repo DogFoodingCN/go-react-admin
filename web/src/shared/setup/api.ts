@@ -58,6 +58,7 @@ export type LoginRequest = {
 export type LoginResult = {
   token: string
   user_name: string
+  view?: 'platform' | 'tenant' | 'none'
   tenant_id?: string
   tenant_name?: string
   note?: string

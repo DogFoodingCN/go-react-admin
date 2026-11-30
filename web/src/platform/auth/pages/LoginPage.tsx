@@ -4,7 +4,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getApiErrorMessage, login } from '@/shared/setup/api'
 import { useAuthStore } from '@/shared/auth/auth-store'
 import { useTenantStore } from '@/shared/tenant/tenant-store'
-import { getMe } from '@/platform/iam/api'
 import { AuthEntryCard, AuthEntryShell } from '@/shared/ui/AuthBrandLayout'
 
 type LoginFormValues = {
@@ -22,8 +21,8 @@ export function LoginPage() {
   const [searchParams] = useSearchParams()
   const { message } = App.useApp()
   const setAuth = useAuthStore((s) => s.setAuth)
-  const setMe = useAuthStore((s) => s.setMe)
   const setTenant = useTenantStore((s) => s.setTenant)
+  const clearTenant = useTenantStore((s) => s.clearTenant)
   const usernameFromQuery = searchParams.get('username') || undefined
 
   const [form] = Form.useForm<LoginFormValues>()
@@ -50,19 +49,14 @@ export function LoginPage() {
         password: values.password,
       })
       setAuth(result.token, result.user_name || values.username)
-      if (result.tenant_id) {
+      if (result.view === 'tenant' && result.tenant_id) {
         setTenant(result.tenant_id, result.tenant_name || result.tenant_id)
-      }
-      // Load IAM identity / permissions from /me (best-effort)
-      try {
-        const me = await getMe()
-        setMe(me)
-      } catch {
-        // non-fatal: permissions will be loaded lazily in BasicLayout
+      } else {
+        clearTenant()
       }
       setFailCount(0)
       message.success(result.note || '登录成功')
-      navigate('/platform/dashboard', { replace: true })
+      navigate('/', { replace: true })
     } catch (err) {
       const status =
         err && typeof err === 'object' && 'response' in err
@@ -71,7 +65,7 @@ export function LoginPage() {
 
       if (allowDevFallback && (status === 404 || status === 501 || status === undefined)) {
         setAuth('dev-token', values.username)
-        setTenant('tenant-demo', 'Demo 租户')
+        clearTenant()
         message.warning(
           `开发开关已开启：登录接口不可用（${getApiErrorMessage(err, '占位')}），已本地占位登录`,
         )

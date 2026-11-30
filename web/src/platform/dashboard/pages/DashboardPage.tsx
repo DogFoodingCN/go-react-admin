@@ -10,12 +10,14 @@ import {
   ThunderboltFilled,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
+import { useAuthStore } from '@/shared/auth/auth-store'
 
 const quickLinks = [
   {
     title: '用户管理',
     description: '管理系统用户',
     path: '/platform/iam',
+    permission: 'platform:iam:menu',
     icon: <TeamOutlined />,
     tone: 'blue',
   },
@@ -23,6 +25,7 @@ const quickLinks = [
     title: '应用管理',
     description: '管理应用资源',
     path: '/platform/apps',
+    permission: 'platform:app:menu',
     icon: <AppstoreOutlined />,
     tone: 'green',
   },
@@ -30,6 +33,7 @@ const quickLinks = [
     title: '权限管理',
     description: '配置权限策略',
     path: '/platform/iam',
+    permission: 'platform:iam:menu',
     icon: <SafetyCertificateFilled />,
     tone: 'purple',
   },
@@ -37,6 +41,7 @@ const quickLinks = [
     title: '审计日志',
     description: '查看操作日志',
     path: '/platform/audit',
+    permission: 'platform:audit:menu',
     icon: <AuditOutlined />,
     tone: 'orange',
   },
@@ -64,6 +69,8 @@ const activities = [
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const permissions = useAuthStore((s) => s.permissions)
+  const visibleLinks = quickLinks.filter((item) => permissions.includes(item.permission))
 
   return (
     <div className="dashboard-page">
@@ -177,7 +184,7 @@ export function DashboardPage() {
             <a>自定义 ›</a>
           </header>
           <div className="dashboard-quick__grid">
-            {quickLinks.map((item) => (
+            {visibleLinks.map((item) => (
               <button
                 className={`dashboard-quick__item dashboard-tone--${item.tone}`}
                 type="button"

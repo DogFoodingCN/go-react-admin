@@ -32,6 +32,11 @@ var (
 	ErrConflict   = errors.New("conflict")
 	ErrBadRequest = errors.New("bad request")
 	ErrForbidden  = errors.New("forbidden")
+
+	// Structured errors for /me view validation — mapped to 403 sub-codes by handler.
+	ErrMissingTenantHeader = errors.New("X-Tenant-Id header required")
+	ErrTenantDisabled      = errors.New("tenant not found or disabled")
+	ErrNoTenantRole        = errors.New("no active role in tenant")
 )
 
 const superAdminBuiltInCode = "platform_super_admin"
@@ -47,76 +52,235 @@ func New(r *repo.Repo) *Service {
 
 // ─── /me ─────────────────────────────────────────────────────────────────────
 
+// Me returns identity, permissions, and menu tree for the current request view.
+//
+// View logic (ADR-0005):
+//
+//   - No X-Tenant-Id header + can_access_platform  → view=platform, platform:* only.
+//   - No X-Tenant-Id header + !can_access_platform → view=none, empty permissions.
+//   - X-Tenant-Id header present:
+//   - tenant not active  → ErrTenantDisabled (40311)
+//   - user has no role   → ErrNoTenantRole   (40312)
+//   - valid              → view=tenant, non-platform:* only.
 func (s *Service) Me(ctx context.Context) (dto.Me, error) {
 	userID := apctx.UserID(ctx)
 	userName := apctx.UserName(ctx)
 	tenantID := apctx.TenantID(ctx)
 
-	// When DB is not yet available (pre-setup), return minimal identity info.
 	isSuperAdmin, err := s.repo.IsSuperAdmin(ctx, userID)
 	if err != nil {
 		return dto.Me{}, err
 	}
 
-	var permissions []string
-	if isSuperAdmin {
-		permissions, err = s.repo.GetAllActiveResourceCodes(ctx)
-	} else {
-		// Use scoped permissions: platform roles contribute only platform:* codes,
-		// tenant roles contribute only non-platform:* codes. This prevents
-		// demo:* from leaking via platform roles or platform:* via tenant roles.
-		permissions, err = s.repo.GetUserScopedPermissions(ctx, userID, tenantID)
-	}
-	if err != nil {
-		// DB not ready – return identity-only response rather than 500.
-		return dto.Me{
-			UserID:       userID,
-			UserName:     userName,
-			DisplayName:  userName,
-			TenantID:     tenantID,
-			IsSuperAdmin: isSuperAdmin,
-			Roles:        []dto.RoleItem{},
-			Permissions:  []string{},
-			MenuTree:     []dto.MenuNode{},
-		}, nil
-	}
-
-	roles, err := s.repo.GetUserRoles(ctx, userID)
-	if err != nil {
-		roles = nil
-	}
-
-	// Only expose platform roles and roles belonging to the current tenant.
-	roleItems := make([]dto.RoleItem, 0, len(roles))
-	for _, r := range roles {
-		if r.ScopeType == "platform" ||
-			(r.ScopeType == "tenant" && r.TenantID != nil && tenantID != "" && *r.TenantID == tenantID) {
-			roleItems = append(roleItems, toRoleItem(r))
+	// can_access_platform: super admin OR any active platform role.
+	canAccessPlatform := isSuperAdmin
+	if !canAccessPlatform {
+		hasPlatformRole, pErr := s.repo.HasActivePlatformRole(ctx, userID)
+		if pErr == nil {
+			canAccessPlatform = hasPlatformRole
 		}
 	}
 
-	// Build menu tree with strict scope isolation (same rules as permissions).
-	var menus []model.IAMResource
+	// Build tenants list.
+	var tenantRefs []dto.TenantRef
 	if isSuperAdmin {
-		menus, err = s.repo.GetMenuResources(ctx)
+		rows, tErr := s.repo.GetAllActiveTenants(ctx)
+		if tErr != nil {
+			return dto.Me{}, tErr
+		}
+		for _, t := range rows {
+			tenantRefs = append(tenantRefs, dto.TenantRef{ID: t.ID, Name: t.Name})
+		}
 	} else {
-		menus, err = s.repo.GetUserScopedMenuResources(ctx, userID, tenantID)
+		rows, tErr := s.repo.GetUserActiveTenants(ctx, userID)
+		if tErr != nil {
+			return dto.Me{}, tErr
+		}
+		for _, t := range rows {
+			tenantRefs = append(tenantRefs, dto.TenantRef{ID: t.ID, Name: t.Name})
+		}
 	}
-	if err != nil {
-		menus = nil
+	if tenantRefs == nil {
+		tenantRefs = []dto.TenantRef{}
 	}
 
-	menuTree := buildMenuTree(menus, nil)
+	// defaultTenantID: empty for platform users; first tenant in tenantRefs otherwise.
+	defaultTenantID := ""
+	if !canAccessPlatform && len(tenantRefs) > 0 {
+		defaultTenantID = tenantRefs[0].ID
+	}
 
+	// ── Tenant view (X-Tenant-Id header present) ──────────────────────────
+	if tenantID != "" {
+		// Validate tenant is active.
+		active, aErr := s.repo.HasActiveTenant(ctx, tenantID)
+		if aErr != nil {
+			return dto.Me{}, aErr
+		}
+		if !active {
+			return dto.Me{}, ErrTenantDisabled
+		}
+		// Validate user has access (SA skips).
+		if !isSuperAdmin {
+			hasRole, rErr := s.repo.HasTenantRole(ctx, userID, tenantID)
+			if rErr != nil {
+				return dto.Me{}, rErr
+			}
+			if !hasRole {
+				return dto.Me{}, ErrNoTenantRole
+			}
+		}
+
+		// Look up tenant name.
+		tenantName := ""
+		for _, t := range tenantRefs {
+			if t.ID == tenantID {
+				tenantName = t.Name
+				break
+			}
+		}
+		if tenantName == "" {
+			// fallback: SA with a valid tenant not in their own list (shouldn't happen)
+			rows, _ := s.repo.GetAllActiveTenants(ctx)
+			for _, t := range rows {
+				if t.ID == tenantID {
+					tenantName = t.Name
+					break
+				}
+			}
+		}
+
+		// Permissions (non-platform:* only).
+		var permissions []string
+		if isSuperAdmin {
+			permissions, err = s.repo.GetAllActiveTenantResourceCodes(ctx)
+		} else {
+			permissions, err = s.repo.GetUserTenantPermissionCodes(ctx, userID, tenantID)
+		}
+		if err != nil {
+			permissions = []string{}
+		}
+
+		// Roles (tenant-scoped for this tenant only).
+		var roleItems []dto.RoleItem
+		if isSuperAdmin {
+			rows, rErr := s.repo.GetUserTenantRoleItems(ctx, userID, tenantID)
+			if rErr == nil {
+				for _, r := range rows {
+					roleItems = append(roleItems, toRoleItem(r))
+				}
+			}
+		} else {
+			rows, rErr := s.repo.GetUserTenantRoleItems(ctx, userID, tenantID)
+			if rErr == nil {
+				for _, r := range rows {
+					roleItems = append(roleItems, toRoleItem(r))
+				}
+			}
+		}
+		if roleItems == nil {
+			roleItems = []dto.RoleItem{}
+		}
+
+		// Menus (non-platform:* only).
+		var menus []model.IAMResource
+		if isSuperAdmin {
+			menus, err = s.repo.GetAllActiveTenantMenus(ctx)
+		} else {
+			menus, err = s.repo.GetUserTenantMenuResourcesByTenant(ctx, userID, tenantID)
+		}
+		if err != nil {
+			menus = nil
+		}
+
+		return dto.Me{
+			View:              "tenant",
+			UserID:            userID,
+			UserName:          userName,
+			DisplayName:       userName,
+			TenantID:          tenantID,
+			TenantName:        tenantName,
+			CanAccessPlatform: canAccessPlatform,
+			IsSuperAdmin:      isSuperAdmin,
+			Tenants:           tenantRefs,
+			DefaultTenantID:   "", // platform users have no default; tenants list shows options
+			Roles:             roleItems,
+			Permissions:       permissions,
+			MenuTree:          buildMenuTree(menus, nil),
+		}, nil
+	}
+
+	// ── Platform or none view (no X-Tenant-Id header) ─────────────────────
+	if canAccessPlatform {
+		// Platform view: only platform:* resources.
+		var permissions []string
+		if isSuperAdmin {
+			permissions, err = s.repo.GetAllActivePlatformResourceCodes(ctx)
+		} else {
+			permissions, err = s.repo.GetUserPlatformPermissionCodes(ctx, userID)
+		}
+		if err != nil {
+			permissions = []string{}
+		}
+
+		var roleItems []dto.RoleItem
+		if isSuperAdmin {
+			rows, rErr := s.repo.GetUserPlatformRoleItems(ctx, userID)
+			if rErr == nil {
+				for _, r := range rows {
+					roleItems = append(roleItems, toRoleItem(r))
+				}
+			}
+		} else {
+			rows, rErr := s.repo.GetUserPlatformRoleItems(ctx, userID)
+			if rErr == nil {
+				for _, r := range rows {
+					roleItems = append(roleItems, toRoleItem(r))
+				}
+			}
+		}
+		if roleItems == nil {
+			roleItems = []dto.RoleItem{}
+		}
+
+		var menus []model.IAMResource
+		if isSuperAdmin {
+			menus, err = s.repo.GetAllActivePlatformMenus(ctx)
+		} else {
+			menus, err = s.repo.GetUserPlatformMenuResources(ctx, userID)
+		}
+		if err != nil {
+			menus = nil
+		}
+
+		return dto.Me{
+			View:              "platform",
+			UserID:            userID,
+			UserName:          userName,
+			DisplayName:       userName,
+			CanAccessPlatform: true,
+			IsSuperAdmin:      isSuperAdmin,
+			Tenants:           tenantRefs,
+			DefaultTenantID:   "", // platform users: no default tenant
+			Roles:             roleItems,
+			Permissions:       permissions,
+			MenuTree:          buildMenuTree(menus, nil),
+		}, nil
+	}
+
+	// No platform access and no tenant header → view=none.
 	return dto.Me{
-		UserID:       userID,
-		UserName:     userName,
-		DisplayName:  userName,
-		TenantID:     tenantID,
-		IsSuperAdmin: isSuperAdmin,
-		Roles:        roleItems,
-		Permissions:  permissions,
-		MenuTree:     menuTree,
+		View:              "none",
+		UserID:            userID,
+		UserName:          userName,
+		DisplayName:       userName,
+		CanAccessPlatform: false,
+		IsSuperAdmin:      false,
+		Tenants:           tenantRefs,
+		DefaultTenantID:   defaultTenantID,
+		Roles:             []dto.RoleItem{},
+		Permissions:       []string{},
+		MenuTree:          []dto.MenuNode{},
 	}, nil
 }
 
@@ -173,9 +337,20 @@ func (s *Service) HasTenantPermission(ctx context.Context, userID, tenantID, cod
 	return false, nil
 }
 
-// HasTenantRole returns true if the user has a role in the target tenant.
+// HasTenantRole returns true if the user has an active role in the target tenant
+// (also requires tenant.status=active).
 func (s *Service) HasTenantRole(ctx context.Context, userID, tenantID string) (bool, error) {
 	return s.repo.HasTenantRole(ctx, userID, tenantID)
+}
+
+// HasActiveTenant returns true if the tenant exists and has status=active.
+func (s *Service) HasActiveTenant(ctx context.Context, tenantID string) (bool, error) {
+	return s.repo.HasActiveTenant(ctx, tenantID)
+}
+
+// HasActivePlatformRole returns true if the user has at least one active platform role.
+func (s *Service) HasActivePlatformRole(ctx context.Context, userID string) (bool, error) {
+	return s.repo.HasActivePlatformRole(ctx, userID)
 }
 
 // ─── Resources ───────────────────────────────────────────────────────────────
@@ -415,28 +590,29 @@ func (s *Service) DeleteResource(ctx context.Context, id string) error {
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 
-func (s *Service) ListRoles(ctx context.Context, q dto.RoleListQuery) ([]dto.RoleItem, error) {
-	callerID := apctx.UserID(ctx)
-	isSA, err := s.repo.IsSuperAdmin(ctx, callerID)
+func (s *Service) GetRole(ctx context.Context, id string) (*dto.RoleItem, error) {
+	role, err := s.repo.GetRole(ctx, id)
 	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
+	out := toRoleItem(*role)
+	return &out, nil
+}
 
-	if !isSA {
-		// Non-super-admin: require current tenant membership and restrict to that tenant.
-		ctxTenantID := apctx.TenantID(ctx)
-		if ctxTenantID == "" {
-			return nil, fmt.Errorf("%w: tenant context required for listing roles", ErrForbidden)
-		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !hasTenantRole {
-			return nil, fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
+func (s *Service) ListRoles(ctx context.Context, q dto.RoleListQuery) ([]dto.RoleItem, error) {
+	// Scope is determined by the request view (ctx tenant), not by query parameters.
+	// Platform IAM routes have no tenant header → platform:* roles only.
+	// Tenant IAM routes always have a tenant header (enforced by RequireTenantContext).
+	tenantID := apctx.TenantID(ctx)
+	if tenantID == "" {
+		q.ScopeType = "platform"
+		q.TenantID = ""
+	} else {
 		q.ScopeType = "tenant"
-		q.TenantID = ctxTenantID
+		q.TenantID = tenantID
 	}
 
 	rows, err := s.repo.ListRoles(ctx, q.ScopeType, q.TenantID, q.Keyword)
@@ -451,6 +627,10 @@ func (s *Service) ListRoles(ctx context.Context, q dto.RoleListQuery) ([]dto.Rol
 }
 
 func (s *Service) CreateRole(ctx context.Context, req dto.CreateRoleRequest) (*dto.RoleItem, error) {
+	if ctxTenantID := strings.TrimSpace(apctx.TenantID(ctx)); ctxTenantID != "" {
+		req.ScopeType = "tenant"
+		req.TenantID = &ctxTenantID
+	}
 	req.Code = strings.TrimSpace(req.Code)
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Code == "" || req.Name == "" {
@@ -476,14 +656,7 @@ func (s *Service) CreateRole(ctx context.Context, req dto.CreateRoleRequest) (*d
 		if req.TenantID == nil || strings.TrimSpace(*req.TenantID) != ctxTenantID {
 			return nil, fmt.Errorf("%w: tenant_id must match the current request tenant", ErrForbidden)
 		}
-		// Caller must have an active role in that tenant.
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !hasTenantRole {
-			return nil, fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
+		// Tenant membership is validated by RequireTenantContext middleware.
 	}
 
 	row := model.Role{
@@ -550,13 +723,7 @@ func (s *Service) UpdateRole(ctx context.Context, id string, req dto.UpdateRoleR
 		if role.TenantID == nil || *role.TenantID != ctxTenantID {
 			return nil, fmt.Errorf("%w: cannot modify role in another tenant", ErrForbidden)
 		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !hasTenantRole {
-			return nil, fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
+		// Tenant membership is validated by RequireTenantContext middleware.
 	}
 
 	updates := make(map[string]interface{})
@@ -623,13 +790,7 @@ func (s *Service) DeleteRole(ctx context.Context, id string) error {
 		if role.TenantID == nil || *role.TenantID != ctxTenantID {
 			return fmt.Errorf("%w: cannot delete role in another tenant", ErrForbidden)
 		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return err
-		}
-		if !hasTenantRole {
-			return fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
+		// Tenant membership is validated by RequireTenantContext middleware.
 	}
 
 	if err := s.repo.DeleteRole(ctx, id); err != nil {
@@ -676,7 +837,7 @@ func (s *Service) GetRoleResources(ctx context.Context, roleID string) ([]dto.Re
 		if role.ScopeType == "platform" {
 			return nil, fmt.Errorf("%w: only super-admin can view platform role resources", ErrForbidden)
 		}
-		// Tenant role resources: require current tenant membership.
+		// Tenant role resources: role must belong to the current tenant.
 		ctxTenantID := apctx.TenantID(ctx)
 		if ctxTenantID == "" {
 			return nil, fmt.Errorf("%w: tenant context required", ErrForbidden)
@@ -684,13 +845,7 @@ func (s *Service) GetRoleResources(ctx context.Context, roleID string) ([]dto.Re
 		if role.TenantID == nil || *role.TenantID != ctxTenantID {
 			return nil, fmt.Errorf("%w: cannot view resources of a role in another tenant", ErrForbidden)
 		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !hasTenantRole {
-			return nil, fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
+		// Tenant membership is validated by RequireTenantContext middleware.
 	}
 
 	rows, err := s.repo.GetRoleResources(ctx, roleID)
@@ -737,13 +892,7 @@ func (s *Service) SetRoleResources(ctx context.Context, roleID string, resourceI
 		if role.TenantID == nil || *role.TenantID != ctxTenantID {
 			return fmt.Errorf("%w: cannot modify resources of a role in another tenant", ErrForbidden)
 		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return err
-		}
-		if !hasTenantRole {
-			return fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
+		// Tenant membership is validated by RequireTenantContext middleware.
 
 		// Delegation check: use only tenant-scoped permissions (not platform union).
 		// Spec: non-SA can only delegate resources they hold via tenant roles.
@@ -883,37 +1032,20 @@ func (s *Service) SetRoleResources(ctx context.Context, roleID string, resourceI
 // ─── Users ───────────────────────────────────────────────────────────────────
 
 func (s *Service) ListUsers(ctx context.Context, q dto.UserListQuery) ([]dto.UserItem, error) {
-	callerID := apctx.UserID(ctx)
-	isSA, err := s.repo.IsSuperAdmin(ctx, callerID)
-	if err != nil {
-		return nil, err
-	}
+	// Tenant view: list users who have a role in the current tenant.
+	// Platform view: list all users.
+	// Access control is enforced by the calling route's middleware.
+	tenantID := apctx.TenantID(ctx)
 
-	if !isSA {
-		// Non-super-admin: require current tenant membership and return only users in that tenant.
-		ctxTenantID := apctx.TenantID(ctx)
-		if ctxTenantID == "" {
-			return nil, fmt.Errorf("%w: tenant context required for listing users", ErrForbidden)
-		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !hasTenantRole {
-			return nil, fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
-		rows, err := s.repo.ListUsersInTenant(ctx, ctxTenantID, q.Keyword)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]dto.UserItem, 0, len(rows))
-		for _, u := range rows {
-			out = append(out, toUserItem(u))
-		}
-		return out, nil
+	var (
+		rows []model.PlatformUser
+		err  error
+	)
+	if tenantID != "" {
+		rows, err = s.repo.ListUsersInTenant(ctx, tenantID, q.Keyword)
+	} else {
+		rows, err = s.repo.ListUsers(ctx, q.Keyword)
 	}
-
-	rows, err := s.repo.ListUsers(ctx, q.Keyword)
 	if err != nil {
 		return nil, err
 	}
@@ -925,37 +1057,20 @@ func (s *Service) ListUsers(ctx context.Context, q dto.UserListQuery) ([]dto.Use
 }
 
 func (s *Service) GetUserRoles(ctx context.Context, userID string) ([]dto.RoleItem, error) {
-	callerID := apctx.UserID(ctx)
-	isSA, err := s.repo.IsSuperAdmin(ctx, callerID)
-	if err != nil {
-		return nil, err
-	}
+	// Tenant view: return only roles for the current tenant.
+	// Platform view: return all roles for the user.
+	// Access control is enforced by the calling route's middleware.
+	tenantID := apctx.TenantID(ctx)
 
-	if !isSA {
-		// Non-super-admin: require current tenant membership and return only roles in that tenant.
-		ctxTenantID := apctx.TenantID(ctx)
-		if ctxTenantID == "" {
-			return nil, fmt.Errorf("%w: tenant context required for viewing user roles", ErrForbidden)
-		}
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !hasTenantRole {
-			return nil, fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, ctxTenantID)
-		}
-		rows, err := s.repo.GetUserRolesByScope(ctx, userID, "tenant", ctxTenantID)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]dto.RoleItem, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, toRoleItem(r))
-		}
-		return out, nil
+	var (
+		rows []model.Role
+		err  error
+	)
+	if tenantID != "" {
+		rows, err = s.repo.GetUserRolesByScope(ctx, userID, "tenant", tenantID)
+	} else {
+		rows, err = s.repo.GetUserRoles(ctx, userID)
 	}
-
-	rows, err := s.repo.GetUserRoles(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -967,6 +1082,10 @@ func (s *Service) GetUserRoles(ctx context.Context, userID string) ([]dto.RoleIt
 }
 
 func (s *Service) SetUserRoles(ctx context.Context, userID string, req dto.SetUserRolesRequest) error {
+	if ctxTenantID := strings.TrimSpace(apctx.TenantID(ctx)); ctxTenantID != "" {
+		req.ScopeType = "tenant"
+		req.TenantID = &ctxTenantID
+	}
 	// De-duplicate role IDs before any validation.
 	req.RoleIDs = deduplicateStrings(req.RoleIDs)
 
@@ -1023,14 +1142,8 @@ func (s *Service) SetUserRoles(ctx context.Context, userID string, req dto.SetUs
 			return fmt.Errorf("%w: tenant_id must match the current request tenant", ErrForbidden)
 		}
 
-		// Caller must have an active role in that tenant.
-		hasTenantRole, err := s.repo.HasTenantRole(ctx, callerID, tenantID)
-		if err != nil {
-			return err
-		}
-		if !hasTenantRole {
-			return fmt.Errorf("%w: caller has no active role in tenant %s", ErrForbidden, tenantID)
-		}
+		// Tenant membership is validated by RequireTenantContext middleware before reaching here.
+		// Proceeding directly to delegation check.
 
 		// Build delegatable subset: only active non-built-in same-scope/tenant roles the caller holds.
 		callerRoles, err := s.repo.GetUserActiveRolesByScope(ctx, callerID, req.ScopeType, tenantID)

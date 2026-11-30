@@ -12,7 +12,7 @@ import (
 
 func TestIAMMeWithDevToken(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.Server.Mode = "release"
+	cfg.Server.Mode = "debug"
 	cfg.Auth.JWTSecret = "test-secret"
 	cfg.Auth.TokenTTLHours = 1
 	cfg.CORS.AllowOrigins = []string{"http://localhost:5173"}
@@ -21,7 +21,6 @@ func TestIAMMeWithDevToken(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/platform/iam/me", nil)
 	req.Header.Set("Authorization", "Bearer dev-token")
-	req.Header.Set("X-Tenant-Id", "tenant-x")
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
@@ -38,7 +37,7 @@ func TestIAMMeWithDevToken(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Data.UserID != "user-dev" || body.Data.TenantID != "tenant-x" {
+	if body.Data.UserID != "user-dev" || body.Data.TenantID != "" {
 		t.Fatalf("body=%s", w.Body.String())
 	}
 }

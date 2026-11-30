@@ -13,8 +13,14 @@ import (
 const HeaderTenantID = "X-Tenant-Id"
 
 // AuthJWT validates Bearer token and injects user/tenant into request context.
-// Stub-friendly: accepts web bootstrap token "dev-token".
-func AuthJWT(jwtMgr *authjwt.Manager) gin.HandlerFunc {
+//
+// allowDevToken: when true (server.mode=="debug") the stub "dev-token" is accepted.
+// When allowDevToken is false, "dev-token" is rejected with 401 like any invalid token.
+//
+// Tenant context: only the X-Tenant-Id request header is used. JWT tenant claims are
+// intentionally NOT written to context (ADR-0005: JWT tenant is login hint only).
+// A missing X-Tenant-Id header results in an empty tenant in context (platform view).
+func AuthJWT(jwtMgr *authjwt.Manager, allowDevToken bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if header == "" {
@@ -32,16 +38,15 @@ func AuthJWT(jwtMgr *authjwt.Manager) gin.HandlerFunc {
 		var (
 			userID   string
 			userName string
-			tenantID string
 		)
 
 		if token == "dev-token" {
+			if !allowDevToken {
+				response.Unauthorized(c, "dev-token not allowed in this mode")
+				return
+			}
 			userID = "user-dev"
 			userName = "admin"
-			tenantID = c.GetHeader(HeaderTenantID)
-			if tenantID == "" {
-				tenantID = "tenant-demo"
-			}
 		} else {
 			claims, err := jwtMgr.Parse(token)
 			if err != nil {
@@ -50,14 +55,12 @@ func AuthJWT(jwtMgr *authjwt.Manager) gin.HandlerFunc {
 			}
 			userID = claims.UserID
 			userName = claims.UserName
-			tenantID = c.GetHeader(HeaderTenantID)
-			if tenantID == "" {
-				tenantID = claims.TenantID
-			}
-			// No 401 for missing tenant: platform users access platform routes
-			// without a tenant header. Tenant-scoped routes enforce tenant
-			// context via RequireTenantRole middleware (returns 403).
+			// JWT tenant claim is NOT written to context (ADR-0005).
 		}
+
+		// Only X-Tenant-Id header contributes to tenant context.
+		// Empty header → empty string → platform view.
+		tenantID := c.GetHeader(HeaderTenantID)
 
 		ctx := apctx.WithUser(c.Request.Context(), userID, userName)
 		ctx = apctx.WithTenant(ctx, tenantID)

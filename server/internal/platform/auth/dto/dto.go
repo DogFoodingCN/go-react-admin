@@ -5,10 +5,18 @@ type LoginRequest struct {
 	Password string `json:"password" binding:"required"`
 }
 
+// LoginResult is the successful login response.
+//
+// View values:
+//   - "platform" – super admin or any active platform role; TenantID/TenantName are empty.
+//   - "tenant"   – user has an active role in at least one tenant; TenantID/TenantName
+//     are set to the earliest (by created_at) active tenant with a role.
+//   - "none"     – user has neither platform access nor any active tenant role.
 type LoginResult struct {
 	Token      string `json:"token"`
 	UserName   string `json:"user_name"`
-	TenantID   string `json:"tenant_id"`
-	TenantName string `json:"tenant_name"`
-	Note       string `json:"note"`
+	View       string `json:"view"` // "platform" | "tenant" | "none"
+	TenantID   string `json:"tenant_id,omitempty"`
+	TenantName string `json:"tenant_name,omitempty"`
+	Note       string `json:"note,omitempty"`
 }

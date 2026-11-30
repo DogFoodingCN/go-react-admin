@@ -96,12 +96,14 @@ func TestUpdateRoleEmptyUpdates(t *testing.T) {
 // *service.Service satisfies the PermissionChecker interface used by middleware.
 // HasPlatformPermission checks only active platform-scoped roles.
 // HasTenantPermission checks only active tenant-scoped roles for a given tenant.
+// HasActiveTenant checks whether the tenant exists and is active.
 func TestServiceImplementsPermissionChecker(t *testing.T) {
 	var _ interface {
 		IsSuperAdmin(ctx context.Context, userID string) (bool, error)
 		HasPlatformPermission(ctx context.Context, userID, code string) (bool, error)
 		HasTenantPermission(ctx context.Context, userID, tenantID, code string) (bool, error)
 		HasTenantRole(ctx context.Context, userID, tenantID string) (bool, error)
+		HasActiveTenant(ctx context.Context, tenantID string) (bool, error)
 	} = newTestService()
 }
 
@@ -556,67 +558,92 @@ func TestUpdateRole_ValidStatus_Disabled(t *testing.T) {
 	}
 }
 
-// ─── Security: ListRoles/ListUsers/GetUserRoles require tenant context ────────
+// ─── ListRoles/ListUsers/GetUserRoles scope-from-context ─────────────────────
 
-// TestListRoles_NoTenantContext_ForbiddenForNonSA verifies that a non-SA caller
-// without a tenant context receives ErrForbidden (not a DB error).
-func TestListRoles_NoTenantContext_ForbiddenForNonSA(t *testing.T) {
+// TestListRoles_NoTenantContext_ReturnsNilOrPlatformRoles verifies that a non-SA
+// caller without a tenant context is NOT rejected at the service layer (access
+// control is enforced by RequirePlatformPermission middleware). The service
+// returns platform roles or an error from the nil DB (not ErrForbidden).
+func TestListRoles_NoTenantContext_NilDB_ReturnsError(t *testing.T) {
 	svc := newTestService()
-	// ctx tenant is empty → non-SA check fires before HasTenantRole DB call.
 	ctx := apctx.WithUser(context.Background(), "caller-1", "caller")
 	_, err := svc.ListRoles(ctx, dto.RoleListQuery{})
-	if err == nil {
-		t.Fatal("expected error: tenant context required")
+	// With nil DB → "database not ready", not ErrForbidden.
+	if errors.Is(err, service.ErrForbidden) {
+		t.Fatal("service should NOT return ErrForbidden for no tenant context (middleware handles ACL)")
 	}
-	if !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("expected ErrForbidden, got %v", err)
+	// DB is nil so we expect a "database not ready" or similar error.
+	if err == nil {
+		t.Fatal("expected error from nil DB in ListRoles")
 	}
 }
 
-// TestListUsers_NoTenantContext_ForbiddenForNonSA verifies that a non-SA caller
-// without a tenant context receives ErrForbidden.
-func TestListUsers_NoTenantContext_ForbiddenForNonSA(t *testing.T) {
+// TestListUsers_NoTenantContext_NilDB_ReturnsError verifies no ErrForbidden from service.
+func TestListUsers_NoTenantContext_NilDB_ReturnsError(t *testing.T) {
 	svc := newTestService()
 	ctx := apctx.WithUser(context.Background(), "caller-1", "caller")
 	_, err := svc.ListUsers(ctx, dto.UserListQuery{})
-	if err == nil {
-		t.Fatal("expected error: tenant context required for listing users")
+	if errors.Is(err, service.ErrForbidden) {
+		t.Fatal("service should NOT return ErrForbidden for no tenant context (middleware handles ACL)")
 	}
-	if !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("expected ErrForbidden, got %v", err)
+	if err == nil {
+		t.Fatal("expected error from nil DB in ListUsers")
 	}
 }
 
-// TestGetUserRoles_NoTenantContext_ForbiddenForNonSA verifies that a non-SA caller
-// without a tenant context receives ErrForbidden.
-func TestGetUserRoles_NoTenantContext_ForbiddenForNonSA(t *testing.T) {
+// TestGetUserRoles_NoTenantContext_NilDB_ReturnsError verifies no ErrForbidden from service.
+func TestGetUserRoles_NoTenantContext_NilDB_ReturnsError(t *testing.T) {
 	svc := newTestService()
 	ctx := apctx.WithUser(context.Background(), "caller-1", "caller")
 	_, err := svc.GetUserRoles(ctx, "user-1")
-	if err == nil {
-		t.Fatal("expected error: tenant context required for viewing user roles")
+	if errors.Is(err, service.ErrForbidden) {
+		t.Fatal("service should NOT return ErrForbidden for no tenant context (middleware handles ACL)")
 	}
-	if !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("expected ErrForbidden, got %v", err)
+	if err == nil {
+		t.Fatal("expected error from nil DB in GetUserRoles")
 	}
 }
 
-// ─── Security: handler mapError — ErrForbidden → 403, not 500 ─────────────────
+// ─── Service: HasActiveTenant returns false with nil DB ──────────────────────
 
-// TestListRoles_NoTenantContext_Returns403 verifies that the handler returns 403
-// (not 500) when the service returns ErrForbidden for a non-SA with no tenant ctx.
-func TestListRoles_NoTenantContext_Returns403(t *testing.T) {
-	holder := db.NewHolder(nil)
-	r := repo.New(holder)
-	svc := service.New(r)
-	h := func(ctx context.Context, q dto.RoleListQuery) ([]dto.RoleItem, error) {
-		return svc.ListRoles(ctx, q)
+// TestHasActiveTenant_NilDB_ReturnsFalse verifies HasActiveTenant returns false (not error)
+// when the DB is nil.
+func TestHasActiveTenant_NilDB_ReturnsFalse(t *testing.T) {
+	svc := newTestService()
+	ok, err := svc.HasActiveTenant(context.Background(), "some-tenant")
+	if err != nil {
+		t.Fatalf("expected nil error with nil DB; got %v", err)
 	}
-	// caller has no tenant context → ErrForbidden from service
-	ctx := apctx.WithUser(context.Background(), "caller-1", "caller")
-	_, err := h(ctx, dto.RoleListQuery{})
-	if err == nil || !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("expected ErrForbidden, got %v", err)
+	if ok {
+		t.Fatal("expected false with nil DB")
+	}
+}
+
+// TestHasActivePlatformRole_NilDB_ReturnsFalse verifies HasActivePlatformRole gracefully
+// handles nil DB.
+func TestHasActivePlatformRole_NilDB_ReturnsFalse(t *testing.T) {
+	svc := newTestService()
+	ok, err := svc.HasActivePlatformRole(context.Background(), "user-1")
+	if err != nil {
+		t.Fatalf("expected nil error with nil DB; got %v", err)
+	}
+	if ok {
+		t.Fatal("expected false with nil DB")
+	}
+}
+
+// ─── Me view errors ───────────────────────────────────────────────────────────
+
+// TestMe_TenantView_TenantDisabled_ReturnsErrTenantDisabled verifies ErrTenantDisabled
+// is returned when tenant exists but is inactive.
+func TestMe_TenantView_NilDB_ReturnsError(t *testing.T) {
+	svc := newTestService()
+	// ctx has tenant header → tenant view → DB calls fail
+	ctx := apctx.WithTenant(apctx.WithUser(context.Background(), "u-1", "u"), "t-1")
+	_, err := svc.Me(ctx)
+	// With nil DB, IsSuperAdmin returns false, HasActiveTenant returns false → ErrTenantDisabled
+	if err == nil {
+		t.Fatal("expected error from nil DB in Me with tenant header")
 	}
 }
 

@@ -164,34 +164,29 @@ func doRequest(r *gin.Engine, method, path, userID string) *httptest.ResponseRec
 	return w
 }
 
-// TestListRoles_NoTenantCtx_Returns403 verifies handler returns 403 (not 500)
-// when non-SA has no tenant context (service returns ErrForbidden).
-func TestListRoles_NoTenantCtx_Returns403(t *testing.T) {
+// TestListRoles_PlatformViewDoesNotRequireTenant verifies platform IAM reads
+// do not reject a missing tenant. Nil DB fails later as 500, not 403.
+func TestListRoles_PlatformViewDoesNotRequireTenant(t *testing.T) {
 	r := buildListRolesRouter(newTestHandler())
-	// No tenant context → non-SA → ErrForbidden → handler must return 403.
 	w := doRequest(r, http.MethodGet, "/roles", "caller-1")
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-SA with no tenant ctx, got %d: %s", w.Code, w.Body.String())
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("platform role list must not require tenant context: %s", w.Body.String())
 	}
 }
 
-// TestListUsers_NoTenantCtx_Returns403 verifies handler returns 403 (not 500)
-// when non-SA has no tenant context.
-func TestListUsers_NoTenantCtx_Returns403(t *testing.T) {
+func TestListUsers_PlatformViewDoesNotRequireTenant(t *testing.T) {
 	r := buildListUsersRouter(newTestHandler())
 	w := doRequest(r, http.MethodGet, "/users", "caller-1")
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-SA with no tenant ctx, got %d: %s", w.Code, w.Body.String())
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("platform user list must not require tenant context: %s", w.Body.String())
 	}
 }
 
-// TestGetUserRoles_NoTenantCtx_Returns403 verifies handler returns 403 (not 500)
-// when non-SA has no tenant context.
-func TestGetUserRoles_NoTenantCtx_Returns403(t *testing.T) {
+func TestGetUserRoles_PlatformViewDoesNotRequireTenant(t *testing.T) {
 	r := buildGetUserRolesRouter(newTestHandler())
 	w := doRequest(r, http.MethodGet, "/users/u-1/roles", "caller-1")
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-SA with no tenant ctx, got %d: %s", w.Code, w.Body.String())
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("platform user-role read must not require tenant context: %s", w.Body.String())
 	}
 }
 

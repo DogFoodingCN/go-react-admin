@@ -44,12 +44,12 @@ func (m *Module) RegisterHTTP(mp module.MountPoints, _ module.Deps) {
 	rp := func(code string) gin.HandlerFunc {
 		return middleware.RequirePermission(m.deps.IAMChecker, code)
 	}
-	// All demo routes require the caller to have an active role in the target
-	// tenant (X-Tenant-Id) in addition to the specific resource permission.
-	rt := middleware.RequireTenantRole(m.deps.IAMChecker)
+	// All demo routes require a valid, active tenant context (40310/40311/40312)
+	// in addition to the specific resource permission.
+	rtc := middleware.RequireTenantContext(m.deps.IAMChecker)
 
-	g.GET("/items", rt, rp("demo:item:read"), m.h.List)
-	g.POST("/items", rt, rp("demo:item:create"), m.h.Create)
-	g.PATCH("/items/:id", rt, rp("demo:item:update"), m.h.Update)
-	g.DELETE("/items/:id", rt, rp("demo:item:delete"), m.h.Delete)
+	g.GET("/items", rtc, rp("demo:item:read"), m.h.List)
+	g.POST("/items", rtc, rp("demo:item:create"), m.h.Create)
+	g.PATCH("/items/:id", rtc, rp("demo:item:update"), m.h.Update)
+	g.DELETE("/items/:id", rtc, rp("demo:item:delete"), m.h.Delete)
 }

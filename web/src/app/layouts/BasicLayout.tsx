@@ -67,7 +67,11 @@ export function BasicLayout() {
   const startAuthorizationLoad = useAuthStore((s) => s.startAuthorizationLoad)
   const tenantName = useTenantStore((s) => s.tenantName)
   const tenantId = useTenantStore((s) => s.tenantId)
+  const setTenant = useTenantStore((s) => s.setTenant)
   const clearTenant = useTenantStore((s) => s.clearTenant)
+  const canAccessPlatform = useAuthStore((s) => s.canAccessPlatform)
+  const tenants = useAuthStore((s) => s.tenants)
+  const authorizationLoaded = useAuthStore((s) => s.authorizationLoaded)
 
   // Request-generation counter: each new fetch increments this; stale callbacks
   // compare their captured gen with the current ref and discard if they differ.
@@ -84,7 +88,15 @@ export function BasicLayout() {
 
     getMe()
       .then((me) => {
-        if (gen !== fetchGenRef.current) return  // stale — a newer request is in-flight
+        if (gen !== fetchGenRef.current) return
+        if (!useTenantStore.getState().tenantId && me.view === 'none' && me.default_tenant_id) {
+          const match = me.tenants?.find((item) => item.id === me.default_tenant_id)
+          setTenant(me.default_tenant_id, match?.name || me.default_tenant_id)
+          return
+        }
+        if (me.view === 'tenant' && me.tenant_name) {
+          useTenantStore.setState({ tenantName: me.tenant_name })
+        }
         setMe(me)
       })
       .catch(() => {
@@ -95,6 +107,22 @@ export function BasicLayout() {
   // Dependencies: token and tenantId trigger a fresh /me; store actions are stable.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, tenantId])
+
+  useEffect(() => {
+    if (!authorizationLoaded || menuTree.length === 0) return
+    const paths: string[] = []
+    const walk = (nodes: typeof menuTree) => {
+      for (const node of nodes) {
+        if (node.path) paths.push(node.path)
+        if (node.children?.length) walk(node.children)
+      }
+    }
+    walk(menuTree)
+    const allowed = paths.some(
+      (path) => location.pathname === path || location.pathname.startsWith(`${path}/`),
+    )
+    if (!allowed && paths[0]) navigate(paths[0], { replace: true })
+  }, [authorizationLoaded, menuTree, location.pathname, navigate])
 
   // Fail-closed: authenticated users always use backend menu only.
   // Empty backend menu → empty navigation (never fall back to static list).
@@ -147,15 +175,41 @@ export function BasicLayout() {
                 onClick={() => setCollapsed((value) => !value)}
               />
               <div className="shell-breadcrumb">
-                <span>租户</span>
+                <span>
+                  {tenantId ? tenantName || '租户' : canAccessPlatform ? '平台' : '未分配'}
+                </span>
                 <RightOutlined />
                 <strong>工作台</strong>
               </div>
             </div>
             <Space size={8}>
-              <button className="shell-tenant-select" type="button">
-                {tenantName || '默认租户'} <DownOutlined />
-              </button>
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  selectedKeys: [tenantId || 'platform'],
+                  onClick: ({ key }) => {
+                    startAuthorizationLoad()
+                    if (key === 'platform') {
+                      clearTenant()
+                    } else {
+                      const tenant = tenants.find((item) => item.id === key)
+                      if (tenant) setTenant(tenant.id, tenant.name)
+                    }
+                    navigate('/')
+                  },
+                  items: [
+                    ...(canAccessPlatform
+                      ? [{ key: 'platform', label: '平台视角' }]
+                      : []),
+                    ...tenants.map((tenant) => ({ key: tenant.id, label: tenant.name })),
+                  ],
+                }}
+              >
+                <button className="shell-tenant-select" type="button">
+                  {tenantId ? tenantName || '租户' : canAccessPlatform ? '平台视角' : '选择租户'}{' '}
+                  <DownOutlined />
+                </button>
+              </Dropdown>
               <Popover
                 trigger="click"
                 placement="bottomRight"
@@ -184,7 +238,7 @@ export function BasicLayout() {
                   className="shell-icon-button"
                   aria-label="消息通知"
                   icon={
-                    <Badge count={5} size="small">
+                    <Badge count={0} size="small">
                       <BellOutlined />
                     </Badge>
                   }
@@ -228,6 +282,13 @@ export function BasicLayout() {
                 className="shell-icon-button"
                 aria-label="全屏"
                 icon={<FullscreenOutlined />}
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    void document.exitFullscreen()
+                  } else {
+                    void document.documentElement.requestFullscreen()
+                  }
+                }}
               />
             </Space>
           </header>

@@ -1,4 +1,7 @@
+import { Empty } from 'antd'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { useAuthStore } from '@/shared/auth/auth-store'
+import type { MenuNode } from '@/platform/iam/api'
 import { BasicLayout } from '@/app/layouts/BasicLayout'
 import { RequireAuth } from '@/shared/auth/RequireAuth'
 import { SetupGate } from '@/shared/setup/SetupGate'
@@ -11,6 +14,26 @@ import { AppListPage } from '@/platform/app/pages/AppListPage'
 import { IamPage } from '@/platform/iam/pages/IamPage'
 import { AuditPage } from '@/platform/audit/pages/AuditPage'
 import { DemoListPage } from '@/apps/demo/pages/DemoListPage'
+
+function firstMenuPath(nodes: MenuNode[]): string | null {
+  for (const node of nodes) {
+    if (node.path) return node.path
+    const child = firstMenuPath(node.children ?? [])
+    if (child) return child
+  }
+  return null
+}
+
+function HomeRedirect() {
+  const loaded = useAuthStore((s) => s.authorizationLoaded)
+  const menuTree = useAuthStore((s) => s.menuTree)
+  if (!loaded) return null
+  const path = firstMenuPath(menuTree)
+  if (!path) {
+    return <Empty description="当前账号没有可访问的菜单" style={{ marginTop: 80 }} />
+  }
+  return <Navigate to={path} replace />
+}
 
 export function AppRouter() {
   return (
@@ -27,9 +50,16 @@ export function AppRouter() {
               </RequireAuth>
             }
           >
-            <Route index element={<Navigate to="/platform/dashboard" replace />} />
+            <Route index element={<HomeRedirect />} />
             {/* Dashboard: open to all authenticated users */}
-            <Route path="platform/dashboard" element={<DashboardPage />} />
+            <Route
+              path="platform/dashboard"
+              element={
+                <RequirePermission code="platform:dashboard">
+                  <DashboardPage />
+                </RequirePermission>
+              }
+            />
             {/* Protected routes: require specific menu permission codes */}
             <Route
               path="platform/tenants"
@@ -78,6 +108,32 @@ export function AppRouter() {
                 path="resources"
                 element={
                   <RequirePermission code="platform:iam:menu">
+                    <IamPage />
+                  </RequirePermission>
+                }
+              />
+            </Route>
+            <Route path="tenant/iam">
+              <Route
+                index
+                element={
+                  <RequirePermission code="tenant:iam:menu">
+                    <IamPage />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="users"
+                element={
+                  <RequirePermission code="tenant:iam:menu">
+                    <IamPage />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="roles"
+                element={
+                  <RequirePermission code="tenant:iam:menu">
                     <IamPage />
                   </RequirePermission>
                 }

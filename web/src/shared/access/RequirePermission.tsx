@@ -13,7 +13,7 @@ type RequirePermissionProps = {
  * Route-level permission guard.
  * Returns null while authorization is loading (guard closed, no 403 flash).
  * Shows <ForbiddenResult /> (403) when loaded but permission is absent.
- * Super admins always pass.
+ * Permissions already follow the current request view.
  */
 export function RequirePermission({ code, children }: RequirePermissionProps) {
   const authorizationLoaded = useAuthStore((s) => s.authorizationLoaded)

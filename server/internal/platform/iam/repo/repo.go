@@ -448,6 +448,7 @@ func (r *Repo) GetUserPlatformPermissions(ctx context.Context, userID string) ([
 
 // GetUserTenantPermissions returns resource codes from active tenant-scoped roles
 // for the specified tenantID only. Platform roles are excluded.
+// Also requires tenant.status='active'.
 func (r *Repo) GetUserTenantPermissions(ctx context.Context, userID, tenantID string) ([]string, error) {
 	gdb := r.db()
 	if gdb == nil {
@@ -456,6 +457,7 @@ func (r *Repo) GetUserTenantPermissions(ctx context.Context, userID, tenantID st
 
 	subQ := gdb.Table("user_roles ur").
 		Joins("JOIN roles r ON r.id = ur.role_id").
+		Joins("JOIN tenants t ON t.id = r.tenant_id AND t.status = 'active'").
 		Where("ur.user_id = ? AND r.scope_type = 'tenant' AND r.tenant_id = ? AND r.status = 'active'", userID, tenantID).
 		Select("r.id")
 
@@ -788,7 +790,8 @@ func (r *Repo) GetUserActiveRolesByScope(ctx context.Context, userID, scopeType,
 	return rows, q.Order("roles.created_at ASC").Find(&rows).Error
 }
 
-// HasTenantRole returns true if the user has at least one active role scoped to tenantID.
+// HasTenantRole returns true if the user has at least one active role scoped to tenantID
+// AND the tenant itself is active (status='active').
 func (r *Repo) HasTenantRole(ctx context.Context, userID, tenantID string) (bool, error) {
 	gdb := r.db()
 	if gdb == nil {
@@ -798,10 +801,305 @@ func (r *Repo) HasTenantRole(ctx context.Context, userID, tenantID string) (bool
 	err := gdb.WithContext(ctx).
 		Table("user_roles ur").
 		Joins("JOIN roles r ON r.id = ur.role_id").
+		Joins("JOIN tenants t ON t.id = r.tenant_id AND t.status = 'active'").
 		Where("ur.user_id = ? AND r.scope_type = 'tenant' AND r.tenant_id = ? AND r.status = 'active'",
 			userID, tenantID).
 		Count(&count).Error
 	return count > 0, err
+}
+
+// HasActiveTenant returns true if a tenant with the given ID exists and has status='active'.
+func (r *Repo) HasActiveTenant(ctx context.Context, tenantID string) (bool, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return false, nil
+	}
+	var count int64
+	err := gdb.WithContext(ctx).
+		Table("tenants").
+		Where("id = ? AND status = 'active'", tenantID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// HasActivePlatformRole returns true if the user has at least one active platform-scoped role.
+// This is distinct from IsSuperAdmin: a non-SA user can still have active platform roles.
+func (r *Repo) HasActivePlatformRole(ctx context.Context, userID string) (bool, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return false, nil
+	}
+	var count int64
+	err := gdb.WithContext(ctx).
+		Table("user_roles ur").
+		Joins("JOIN roles r ON r.id = ur.role_id").
+		Where("ur.user_id = ? AND r.scope_type = 'platform' AND r.status = 'active' AND r.tenant_id IS NULL",
+			userID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// GetUserActiveTenants returns active tenants in which the user has at least one active role.
+func (r *Repo) GetUserActiveTenants(ctx context.Context, userID string) ([]struct {
+	ID   string
+	Name string
+}, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var rows []struct {
+		ID   string
+		Name string
+	}
+	err := gdb.WithContext(ctx).
+		Table("tenants t").
+		Select("t.id, t.name").
+		Where("t.status = 'active'").
+		Where(`EXISTS (
+			SELECT 1 FROM roles r
+			JOIN user_roles ur ON ur.role_id = r.id
+			WHERE r.tenant_id = t.id
+			  AND r.scope_type = 'tenant'
+			  AND r.status = 'active'
+			  AND ur.user_id = ?
+		)`, userID).
+		Order("t.created_at ASC").
+		Scan(&rows).Error
+	return rows, err
+}
+
+// GetAllActiveTenants returns all tenants with status='active'.
+func (r *Repo) GetAllActiveTenants(ctx context.Context) ([]struct {
+	ID   string
+	Name string
+}, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var rows []struct {
+		ID   string
+		Name string
+	}
+	err := gdb.WithContext(ctx).
+		Table("tenants").
+		Select("id, name").
+		Where("status = 'active'").
+		Order("created_at ASC").
+		Scan(&rows).Error
+	return rows, err
+}
+
+// GetAllActivePlatformResourceCodes returns codes for every active platform:* resource.
+// Used for super-admin platform view.
+func (r *Repo) GetAllActivePlatformResourceCodes(ctx context.Context) ([]string, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var codes []string
+	err := gdb.WithContext(ctx).Model(&model.IAMResource{}).
+		Where("status = 'active' AND code LIKE 'platform:%'").
+		Pluck("code", &codes).Error
+	return codes, err
+}
+
+// GetAllActiveTenantResourceCodes returns codes for every active non-platform:* resource.
+// Used for super-admin tenant view.
+func (r *Repo) GetAllActiveTenantResourceCodes(ctx context.Context) ([]string, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var codes []string
+	err := gdb.WithContext(ctx).Model(&model.IAMResource{}).
+		Where("status = 'active' AND code NOT LIKE 'platform:%'").
+		Pluck("code", &codes).Error
+	return codes, err
+}
+
+// GetAllActivePlatformMenus returns active menu resources with code LIKE 'platform:%'.
+func (r *Repo) GetAllActivePlatformMenus(ctx context.Context) ([]model.IAMResource, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var rows []model.IAMResource
+	err := gdb.WithContext(ctx).
+		Where("type = 'menu' AND status = 'active' AND code LIKE 'platform:%'").
+		Order("sort ASC, created_at ASC").Find(&rows).Error
+	return rows, err
+}
+
+// GetAllActiveTenantMenus returns active menu resources with code NOT LIKE 'platform:%'.
+func (r *Repo) GetAllActiveTenantMenus(ctx context.Context) ([]model.IAMResource, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var rows []model.IAMResource
+	err := gdb.WithContext(ctx).
+		Where("type = 'menu' AND status = 'active' AND code NOT LIKE 'platform:%'").
+		Order("sort ASC, created_at ASC").Find(&rows).Error
+	return rows, err
+}
+
+// GetUserPlatformMenuResources returns active platform:* menu resources from active platform roles.
+func (r *Repo) GetUserPlatformMenuResources(ctx context.Context, userID string) ([]model.IAMResource, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	subQ := gdb.Table("user_roles ur").
+		Joins("JOIN roles r ON r.id = ur.role_id").
+		Where("ur.user_id = ? AND r.scope_type = 'platform' AND r.status = 'active' AND r.tenant_id IS NULL", userID).
+		Select("r.id")
+
+	var rows []model.IAMResource
+	err := gdb.WithContext(ctx).
+		Joins("JOIN role_resources rr ON rr.resource_id = iam_resources.id").
+		Where("rr.role_id IN (?) AND iam_resources.type = 'menu' AND iam_resources.status = 'active' AND iam_resources.code LIKE 'platform:%'", subQ).
+		Order("iam_resources.sort ASC").
+		Distinct("iam_resources.id", "iam_resources.parent_id", "iam_resources.type",
+			"iam_resources.name", "iam_resources.code", "iam_resources.path",
+			"iam_resources.component", "iam_resources.icon", "iam_resources.visible",
+			"iam_resources.sort", "iam_resources.status", "iam_resources.description",
+			"iam_resources.method", "iam_resources.api_path",
+			"iam_resources.created_at", "iam_resources.updated_at").
+		Find(&rows).Error
+	return rows, err
+}
+
+// GetUserTenantMenuResourcesByTenant returns active non-platform:* menu resources from active
+// tenant roles for the specified tenantID (also requires tenant.status=active).
+func (r *Repo) GetUserTenantMenuResourcesByTenant(ctx context.Context, userID, tenantID string) ([]model.IAMResource, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	subQ := gdb.Table("user_roles ur").
+		Joins("JOIN roles r ON r.id = ur.role_id").
+		Joins("JOIN tenants t ON t.id = r.tenant_id AND t.status = 'active'").
+		Where("ur.user_id = ? AND r.scope_type = 'tenant' AND r.tenant_id = ? AND r.status = 'active'", userID, tenantID).
+		Select("r.id")
+
+	var rows []model.IAMResource
+	err := gdb.WithContext(ctx).
+		Joins("JOIN role_resources rr ON rr.resource_id = iam_resources.id").
+		Where("rr.role_id IN (?) AND iam_resources.type = 'menu' AND iam_resources.status = 'active' AND iam_resources.code NOT LIKE 'platform:%'", subQ).
+		Order("iam_resources.sort ASC").
+		Distinct("iam_resources.id", "iam_resources.parent_id", "iam_resources.type",
+			"iam_resources.name", "iam_resources.code", "iam_resources.path",
+			"iam_resources.component", "iam_resources.icon", "iam_resources.visible",
+			"iam_resources.sort", "iam_resources.status", "iam_resources.description",
+			"iam_resources.method", "iam_resources.api_path",
+			"iam_resources.created_at", "iam_resources.updated_at").
+		Find(&rows).Error
+	return rows, err
+}
+
+// GetUserPlatformPermissionCodes returns platform:* resource codes from active platform roles.
+func (r *Repo) GetUserPlatformPermissionCodes(ctx context.Context, userID string) ([]string, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	subQ := gdb.Table("user_roles ur").
+		Joins("JOIN roles r ON r.id = ur.role_id").
+		Where("ur.user_id = ? AND r.scope_type = 'platform' AND r.status = 'active' AND r.tenant_id IS NULL", userID).
+		Select("r.id")
+
+	var codes []string
+	err := gdb.WithContext(ctx).
+		Table("iam_resources ir").
+		Joins("JOIN role_resources rr ON rr.resource_id = ir.id").
+		Where("rr.role_id IN (?) AND ir.status = 'active' AND ir.code LIKE 'platform:%'", subQ).
+		Distinct("ir.code").
+		Pluck("ir.code", &codes).Error
+	return codes, err
+}
+
+// GetUserTenantPermissionCodes returns non-platform:* resource codes from active tenant roles
+// for the specified tenantID (also requires tenant.status=active).
+func (r *Repo) GetUserTenantPermissionCodes(ctx context.Context, userID, tenantID string) ([]string, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	subQ := gdb.Table("user_roles ur").
+		Joins("JOIN roles r ON r.id = ur.role_id").
+		Joins("JOIN tenants t ON t.id = r.tenant_id AND t.status = 'active'").
+		Where("ur.user_id = ? AND r.scope_type = 'tenant' AND r.tenant_id = ? AND r.status = 'active'", userID, tenantID).
+		Select("r.id")
+
+	var codes []string
+	err := gdb.WithContext(ctx).
+		Table("iam_resources ir").
+		Joins("JOIN role_resources rr ON rr.resource_id = ir.id").
+		Where("rr.role_id IN (?) AND ir.status = 'active' AND ir.code NOT LIKE 'platform:%'", subQ).
+		Distinct("ir.code").
+		Pluck("ir.code", &codes).Error
+	return codes, err
+}
+
+// GetUserPlatformRoleItems returns active platform-scoped roles assigned to the user.
+func (r *Repo) GetUserPlatformRoleItems(ctx context.Context, userID string) ([]model.Role, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var rows []model.Role
+	err := gdb.WithContext(ctx).
+		Joins("JOIN user_roles ur ON ur.role_id = roles.id").
+		Where("ur.user_id = ? AND roles.scope_type = 'platform' AND roles.status = 'active'", userID).
+		Order("roles.created_at ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// GetUserTenantRoleItems returns active tenant-scoped roles assigned to the user for tenantID
+// (also requires tenant.status=active).
+func (r *Repo) GetUserTenantRoleItems(ctx context.Context, userID, tenantID string) ([]model.Role, error) {
+	gdb := r.db()
+	if gdb == nil {
+		return nil, errors.New("database not ready")
+	}
+	var rows []model.Role
+	err := gdb.WithContext(ctx).
+		Joins("JOIN user_roles ur ON ur.role_id = roles.id").
+		Joins("JOIN tenants t ON t.id = roles.tenant_id AND t.status = 'active'").
+		Where("ur.user_id = ? AND roles.scope_type = 'tenant' AND roles.tenant_id = ? AND roles.status = 'active'",
+			userID, tenantID).
+		Order("roles.created_at ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// GetEarliestActiveTenantWithRole returns the earliest active tenant (by created_at) where
+// the user has at least one active role.
+func (r *Repo) GetEarliestActiveTenantWithRole(ctx context.Context, userID string) (id, name string, err error) {
+	gdb := r.db()
+	if gdb == nil {
+		return "", "", nil
+	}
+	var row struct {
+		ID   string
+		Name string
+	}
+	err = gdb.WithContext(ctx).
+		Table("tenants t").
+		Select("t.id, t.name").
+		Joins("JOIN roles r ON r.tenant_id = t.id AND r.scope_type = 'tenant' AND r.status = 'active'").
+		Joins("JOIN user_roles ur ON ur.role_id = r.id AND ur.user_id = ?", userID).
+		Where("t.status = 'active'").
+		Order("t.created_at ASC").
+		Limit(1).
+		Scan(&row).Error
+	if err != nil {
+		return "", "", err
+	}
+	return row.ID, row.Name, nil
 }
 
 // ─── Audit ───────────────────────────────────────────────────────────────────

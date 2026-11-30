@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -41,7 +42,16 @@ func mapError(c *gin.Context, err error, operation string) {
 func (h *Handler) Me(c *gin.Context) {
 	out, err := h.svc.Me(c.Request.Context())
 	if err != nil {
-		mapError(c, err, "fetch me")
+		switch {
+		case errors.Is(err, service.ErrMissingTenantHeader):
+			response.Fail(c, http.StatusForbidden, 40310, err.Error())
+		case errors.Is(err, service.ErrTenantDisabled):
+			response.Fail(c, http.StatusForbidden, 40311, err.Error())
+		case errors.Is(err, service.ErrNoTenantRole):
+			response.Fail(c, http.StatusForbidden, 40312, err.Error())
+		default:
+			mapError(c, err, "fetch me")
+		}
 		return
 	}
 	response.OK(c, out)
@@ -111,6 +121,15 @@ func (h *Handler) DeleteResource(c *gin.Context) {
 }
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
+
+func (h *Handler) GetRoleByID(c *gin.Context) {
+	role, err := h.svc.GetRole(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		mapError(c, err, "get role")
+		return
+	}
+	response.OK(c, role)
+}
 
 func (h *Handler) ListRoles(c *gin.Context) {
 	var q dto.RoleListQuery

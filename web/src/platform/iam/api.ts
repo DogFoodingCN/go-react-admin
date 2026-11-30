@@ -1,4 +1,5 @@
 import { apiClient } from '@/shared/api/client'
+import { useTenantStore } from '@/shared/tenant/tenant-store'
 import type { ApiBody } from '@/shared/setup/types'
 
 // ─── Types (mirror server/internal/platform/iam/dto/dto.go) ──────────────────
@@ -14,15 +15,26 @@ export type MenuNode = {
   children?: MenuNode[]
 }
 
+export type TenantRef = { id: string; name: string }
+
 export type MeResponse = {
+  view?: 'platform' | 'tenant' | 'none'
   user_id: string
   user_name: string
   display_name: string
   tenant_id?: string
+  tenant_name?: string
+  can_access_platform?: boolean
   is_super_admin: boolean
+  tenants?: TenantRef[]
+  default_tenant_id?: string
   roles: RoleItem[]
   permissions: string[]
   menu_tree: MenuNode[]
+}
+
+function iamRoot() {
+  return useTenantStore.getState().tenantId ? '/v1/tenant/iam' : '/v1/platform/iam'
 }
 
 export type ResourceItem = {
@@ -184,7 +196,7 @@ export async function listRoles(params?: {
   keyword?: string
 }): Promise<PageResult<RoleItem>> {
   const { data } = await apiClient.get<ApiBody<PageResult<RoleItem>>>(
-    '/v1/platform/iam/roles',
+    `${iamRoot()}/roles`,
     { params },
   )
   return unwrap(data)
@@ -192,7 +204,7 @@ export async function listRoles(params?: {
 
 export async function createRole(req: CreateRoleRequest): Promise<RoleItem> {
   const { data } = await apiClient.post<ApiBody<RoleItem>>(
-    '/v1/platform/iam/roles',
+    `${iamRoot()}/roles`,
     req,
   )
   return unwrap(data)
@@ -200,25 +212,25 @@ export async function createRole(req: CreateRoleRequest): Promise<RoleItem> {
 
 export async function updateRole(id: string, req: UpdateRoleRequest): Promise<RoleItem> {
   const { data } = await apiClient.patch<ApiBody<RoleItem>>(
-    `/v1/platform/iam/roles/${id}`,
+    `${iamRoot()}/roles/${id}`,
     req,
   )
   return unwrap(data)
 }
 
 export async function deleteRole(id: string): Promise<void> {
-  await apiClient.delete(`/v1/platform/iam/roles/${id}`)
+  await apiClient.delete(`${iamRoot()}/roles/${id}`)
 }
 
 export async function getRoleResources(id: string): Promise<ResourceItem[]> {
   const { data } = await apiClient.get<ApiBody<ResourceItem[]>>(
-    `/v1/platform/iam/roles/${id}/resources`,
+    `${iamRoot()}/roles/${id}/resources`,
   )
   return unwrap(data)
 }
 
 export async function setRoleResources(id: string, resourceIds: string[]): Promise<void> {
-  await apiClient.put(`/v1/platform/iam/roles/${id}/resources`, {
+  await apiClient.put(`${iamRoot()}/roles/${id}/resources`, {
     resource_ids: resourceIds,
   })
 }
@@ -230,7 +242,7 @@ export async function listUsers(params?: {
   status?: string
 }): Promise<PageResult<UserItem>> {
   const { data } = await apiClient.get<ApiBody<PageResult<UserItem>>>(
-    '/v1/platform/iam/users',
+    `${iamRoot()}/users`,
     { params },
   )
   return unwrap(data)
@@ -238,7 +250,7 @@ export async function listUsers(params?: {
 
 export async function getUserRoles(id: string): Promise<RoleItem[]> {
   const { data } = await apiClient.get<ApiBody<RoleItem[]>>(
-    `/v1/platform/iam/users/${id}/roles`,
+    `${iamRoot()}/users/${id}/roles`,
   )
   return unwrap(data)
 }
@@ -250,5 +262,5 @@ export type SetUserRolesRequest = {
 }
 
 export async function setUserRoles(id: string, req: SetUserRolesRequest): Promise<void> {
-  await apiClient.put(`/v1/platform/iam/users/${id}/roles`, req)
+  await apiClient.put(`${iamRoot()}/users/${id}/roles`, req)
 }

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { MeResponse, MenuNode, RoleItem } from '@/platform/iam/api'
+import type { MeResponse, MenuNode, RoleItem, TenantRef } from '@/platform/iam/api'
 
 export type IamUser = {
   userId: string
@@ -17,6 +17,10 @@ type AuthState = {
   roles: RoleItem[]
   permissions: string[]
   menuTree: MenuNode[]
+  view: 'platform' | 'tenant' | 'none'
+  canAccessPlatform: boolean
+  tenants: TenantRef[]
+  defaultTenantId: string
   /** True once /me completes (success or fail-closed). False at startup and when token/tenant changes. */
   authorizationLoaded: boolean
   /** Same lifecycle as authorizationLoaded; set true by setMe (success) or clearAuthorization (fail-closed). */
@@ -49,6 +53,10 @@ export const useAuthStore = create<AuthState>()(
       roles: [],
       permissions: [],
       menuTree: [],
+      view: 'none',
+      canAccessPlatform: false,
+      tenants: [],
+      defaultTenantId: '',
       authorizationLoaded: false,
       meLoaded: false,
 
@@ -61,6 +69,10 @@ export const useAuthStore = create<AuthState>()(
           roles: [],
           permissions: [],
           menuTree: [],
+          view: 'none',
+          canAccessPlatform: false,
+          tenants: [],
+          defaultTenantId: '',
           authorizationLoaded: false,
           meLoaded: false,
         }),
@@ -77,6 +89,10 @@ export const useAuthStore = create<AuthState>()(
           roles: me.roles,
           permissions: me.permissions,
           menuTree: me.menu_tree,
+          view: me.view ?? 'none',
+          canAccessPlatform: Boolean(me.can_access_platform),
+          tenants: me.tenants ?? [],
+          defaultTenantId: me.default_tenant_id ?? '',
           userName: me.user_name,
           authorizationLoaded: true,
           meLoaded: true,
@@ -89,6 +105,10 @@ export const useAuthStore = create<AuthState>()(
           roles: [],
           permissions: [],
           menuTree: [],
+          view: 'none',
+          canAccessPlatform: false,
+          tenants: [],
+          defaultTenantId: '',
           authorizationLoaded: false,
           meLoaded: false,
         }),
@@ -100,6 +120,10 @@ export const useAuthStore = create<AuthState>()(
           roles: [],
           permissions: [],
           menuTree: [],
+          view: 'none',
+          canAccessPlatform: false,
+          tenants: [],
+          defaultTenantId: '',
           authorizationLoaded: true,
           meLoaded: true,
         }),
@@ -113,6 +137,10 @@ export const useAuthStore = create<AuthState>()(
           roles: [],
           permissions: [],
           menuTree: [],
+          view: 'none',
+          canAccessPlatform: false,
+          tenants: [],
+          defaultTenantId: '',
           authorizationLoaded: false,
           meLoaded: false,
         }),

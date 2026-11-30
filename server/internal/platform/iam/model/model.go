@@ -61,7 +61,7 @@ type PlatformUser struct {
 	ID          string    `gorm:"primaryKey;size:36"`
 	Username    string    `gorm:"size:64;uniqueIndex;not null"`
 	DisplayName string    `gorm:"size:128"`
-	Role        string    `gorm:"size:32;not null;default:super_admin"`
+	Role        string    `gorm:"size:32;not null;default:member"`
 	CreatedAt   time.Time `gorm:""`
 	UpdatedAt   time.Time `gorm:""`
 }

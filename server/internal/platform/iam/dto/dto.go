@@ -4,15 +4,31 @@ import "time"
 
 // ─── /me ─────────────────────────────────────────────────────────────────────
 
+// TenantRef is a compact tenant descriptor for the /me tenants list.
+type TenantRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Me is the response for GET /iam/me. The shape depends on the request view:
+//
+//   - view=platform: no tenant header; user has platform access.
+//   - view=tenant:   X-Tenant-Id header present and valid.
+//   - view=none:     no tenant header; user has no platform access.
 type Me struct {
-	UserID       string     `json:"user_id"`
-	UserName     string     `json:"user_name"`
-	DisplayName  string     `json:"display_name"`
-	TenantID     string     `json:"tenant_id,omitempty"`
-	IsSuperAdmin bool       `json:"is_super_admin"`
-	Roles        []RoleItem `json:"roles"`
-	Permissions  []string   `json:"permissions"`
-	MenuTree     []MenuNode `json:"menu_tree"`
+	View              string      `json:"view"` // "platform" | "tenant" | "none"
+	UserID            string      `json:"user_id"`
+	UserName          string      `json:"user_name"`
+	DisplayName       string      `json:"display_name"`
+	TenantID          string      `json:"tenant_id,omitempty"`
+	TenantName        string      `json:"tenant_name,omitempty"`
+	CanAccessPlatform bool        `json:"can_access_platform"`
+	IsSuperAdmin      bool        `json:"is_super_admin"`
+	Tenants           []TenantRef `json:"tenants"`
+	DefaultTenantID   string      `json:"default_tenant_id,omitempty"`
+	Roles             []RoleItem  `json:"roles"`
+	Permissions       []string    `json:"permissions"`
+	MenuTree          []MenuNode  `json:"menu_tree"`
 }
 
 type MenuNode struct {

@@ -78,7 +78,7 @@ func NewRouter(cfg *config.Config, holder *db.Holder) *gin.Engine {
 		Public:  api.Group(""),
 		Secured: api.Group(""),
 	}
-	mp.Secured.Use(middleware.AuthJWT(deps.JWT))
+	mp.Secured.Use(middleware.AuthJWT(deps.JWT, cfg.Server.Mode == "debug"))
 
 	modules := []module.Module{
 		platformSetup.NewModule(deps),

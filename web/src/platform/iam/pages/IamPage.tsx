@@ -143,7 +143,7 @@ function UsersTab() {
     setCachedUserRoles([])
     setLoadedTenantId(null)
     try {
-      if (isSuperAdmin) {
+      if (isSuperAdmin && !currentTenantId) {
         // Super admin: load platform roles + user roles in parallel
         const [platformRoles, userRoles] = await Promise.all([
           listRoles({ scope_type: 'platform' }),
@@ -276,7 +276,7 @@ function UsersTab() {
         ) : (
           <>
             {/* Platform scope — super admin only */}
-            {isSuperAdmin && (
+            {isSuperAdmin && !currentTenantId && (
               <>
                 <Typography.Title level={5} style={{ marginTop: 0 }}>平台角色</Typography.Title>
                 <Checkbox.Group
@@ -997,10 +997,12 @@ export function IamPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const activeKey = getIamTabFromPath(location.pathname)
+  const tenantView = location.pathname.startsWith('/tenant/iam')
+  const iamBase = tenantView ? '/tenant/iam' : '/platform/iam'
 
   const handleTabChange = (key: string) => {
     const tab = key as 'users' | 'roles' | 'resources'
-    navigate(`/platform/iam/${tab}`, { replace: true })
+    navigate(`${iamBase}/${tab}`, { replace: true })
   }
 
   return (
@@ -1027,15 +1029,19 @@ export function IamPage() {
             ),
             children: <RolesTab />,
           },
-          {
-            key: 'resources',
-            label: (
-              <span>
-                <EditOutlined /> 资源
-              </span>
-            ),
-            children: <ResourcesTab />,
-          },
+          ...(tenantView
+            ? []
+            : [
+                {
+                  key: 'resources',
+                  label: (
+                    <span>
+                      <EditOutlined /> 资源
+                    </span>
+                  ),
+                  children: <ResourcesTab />,
+                },
+              ]),
         ]}
       />
     </PageContainer>

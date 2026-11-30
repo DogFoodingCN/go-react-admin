@@ -16,12 +16,15 @@ import (
 //
 // HasPlatformPermission checks only active platform-scoped roles (no tenant union).
 // HasTenantPermission checks only active tenant-scoped roles for the given tenant.
-// Super-admins pass both checks unconditionally.
+// HasTenantRole checks the user has an active role in the tenant (requires tenant active).
+// HasActiveTenant checks whether the tenant exists and has status=active.
+// Super-admins pass HasPlatformPermission/HasTenantPermission/HasTenantRole unconditionally.
 type PermissionChecker interface {
 	IsSuperAdmin(ctx context.Context, userID string) (bool, error)
 	HasPlatformPermission(ctx context.Context, userID, code string) (bool, error)
 	HasTenantPermission(ctx context.Context, userID, tenantID, code string) (bool, error)
 	HasTenantRole(ctx context.Context, userID, tenantID string) (bool, error)
+	HasActiveTenant(ctx context.Context, tenantID string) (bool, error)
 }
 
 // Deps is the shared runtime dependency bag for HTTP modules.

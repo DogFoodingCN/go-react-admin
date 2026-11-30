@@ -19,14 +19,12 @@ func init() {
 // ─── mock checker ─────────────────────────────────────────────────────────────
 
 // mockChecker implements middleware.PermissionChecker with per-call control.
-// hasPlatformPerm controls HasPlatformPermission results.
-// hasTenantPerm  controls HasTenantPermission results.
-// hasTenant      controls HasTenantRole results.
 type mockChecker struct {
 	superAdmin      bool
 	hasPlatformPerm bool
 	hasTenantPerm   bool
 	hasTenant       bool
+	hasActiveTenant bool
 }
 
 func (m *mockChecker) IsSuperAdmin(_ context.Context, _ string) (bool, error) {
@@ -40,6 +38,9 @@ func (m *mockChecker) HasTenantPermission(_ context.Context, _, _, _ string) (bo
 }
 func (m *mockChecker) HasTenantRole(_ context.Context, _, _ string) (bool, error) {
 	return m.hasTenant, nil
+}
+func (m *mockChecker) HasActiveTenant(_ context.Context, _ string) (bool, error) {
+	return m.hasActiveTenant, nil
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -355,4 +356,115 @@ func TestRequireTenantRole_NilChecker_403(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("nil checker should fail-closed with 403; got %d", w.Code)
 	}
+}
+
+// ─── RequireTenantContext tests ───────────────────────────────────────────────
+
+func buildTenantContextRouter(checker middleware.PermissionChecker) *gin.Engine {
+	r := gin.New()
+	r.GET("/test", middleware.RequireTenantContext(checker), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	return r
+}
+
+// TestRequireTenantContext_NoHeader_40310 verifies missing X-Tenant-Id → code 40310.
+func TestRequireTenantContext_NoHeader_40310(t *testing.T) {
+	checker := &mockChecker{superAdmin: false, hasActiveTenant: true, hasTenant: true}
+	r := buildTenantContextRouter(checker)
+	w := doGet(r, "user-1", "") // empty tenantID = no header
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", w.Code)
+	}
+	if !containsCode(w.Body.String(), "40310") {
+		t.Fatalf("expected code 40310; body=%s", w.Body.String())
+	}
+}
+
+// TestRequireTenantContext_DisabledTenant_40311 verifies inactive tenant → code 40311.
+func TestRequireTenantContext_DisabledTenant_40311(t *testing.T) {
+	checker := &mockChecker{superAdmin: false, hasActiveTenant: false, hasTenant: true}
+	r := buildTenantContextRouter(checker)
+	w := doGet(r, "user-1", "tenant-disabled")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", w.Code)
+	}
+	if !containsCode(w.Body.String(), "40311") {
+		t.Fatalf("expected code 40311; body=%s", w.Body.String())
+	}
+}
+
+// TestRequireTenantContext_NoRole_40312 verifies non-SA with no tenant role → code 40312.
+func TestRequireTenantContext_NoRole_40312(t *testing.T) {
+	checker := &mockChecker{superAdmin: false, hasActiveTenant: true, hasTenant: false}
+	r := buildTenantContextRouter(checker)
+	w := doGet(r, "user-1", "tenant-active")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", w.Code)
+	}
+	if !containsCode(w.Body.String(), "40312") {
+		t.Fatalf("expected code 40312; body=%s", w.Body.String())
+	}
+}
+
+// TestRequireTenantContext_SuperAdmin_SkipsRoleCheck verifies SA bypasses 40312
+// but must still pass 40310/40311.
+func TestRequireTenantContext_SuperAdmin_SkipsRoleCheck(t *testing.T) {
+	checker := &mockChecker{superAdmin: true, hasActiveTenant: true, hasTenant: false}
+	r := buildTenantContextRouter(checker)
+	w := doGet(r, "user-sa", "tenant-active")
+	if w.Code != http.StatusOK {
+		t.Fatalf("super admin should pass RequireTenantContext; got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// TestRequireTenantContext_SuperAdmin_DisabledTenant_40311 verifies SA still fails on 40311.
+func TestRequireTenantContext_SuperAdmin_DisabledTenant_40311(t *testing.T) {
+	checker := &mockChecker{superAdmin: true, hasActiveTenant: false}
+	r := buildTenantContextRouter(checker)
+	w := doGet(r, "user-sa", "tenant-disabled")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("super admin must fail on disabled tenant (40311); got %d", w.Code)
+	}
+	if !containsCode(w.Body.String(), "40311") {
+		t.Fatalf("expected code 40311; body=%s", w.Body.String())
+	}
+}
+
+// TestRequireTenantContext_ValidUser_Pass verifies non-SA with active tenant + role passes.
+func TestRequireTenantContext_ValidUser_Pass(t *testing.T) {
+	checker := &mockChecker{superAdmin: false, hasActiveTenant: true, hasTenant: true}
+	r := buildTenantContextRouter(checker)
+	w := doGet(r, "user-1", "tenant-active")
+	if w.Code != http.StatusOK {
+		t.Fatalf("valid tenant user should pass; got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// TestRequireTenantContext_NilChecker_403 verifies nil checker fails closed.
+func TestRequireTenantContext_NilChecker_403(t *testing.T) {
+	r := gin.New()
+	r.GET("/test", middleware.RequireTenantContext(nil), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	req, _ := http.NewRequest(http.MethodGet, "/test", nil)
+	ctx := apctx.WithUser(req.Context(), "user-1", "user1")
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("nil checker should fail-closed with 403; got %d", w.Code)
+	}
+}
+
+// containsCode checks whether the JSON body contains the given numeric code value.
+func containsCode(body, code string) bool {
+	return len(body) > 0 && func() bool {
+		for i := 0; i <= len(body)-len(code); i++ {
+			if body[i:i+len(code)] == code {
+				return true
+			}
+		}
+		return false
+	}()
 }

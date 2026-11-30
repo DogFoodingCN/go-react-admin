@@ -39,12 +39,12 @@ describe('checkPermission', () => {
     ).toBe(true)
   })
 
-  it('bypasses check and returns true when isSuperAdmin is true', () => {
-    expect(checkPermission([], 'platform:iam:read', true)).toBe(true)
+  it('does not bypass when isSuperAdmin is true without the permission', () => {
+    expect(checkPermission([], 'platform:iam:read')).toBe(false)
   })
 
-  it('bypasses check for super admin even with non-empty permissions list', () => {
-    expect(checkPermission(['other:code'], 'platform:iam:delete', true)).toBe(true)
+  it('does not grant unrelated codes to a super admin flag', () => {
+    expect(checkPermission(['other:code'], 'platform:iam:delete')).toBe(false)
   })
 })
 
@@ -68,8 +68,8 @@ describe('checkAnyPermission', () => {
     expect(checkAnyPermission(['a'], [])).toBe(false)
   })
 
-  it('bypasses when isSuperAdmin is true', () => {
-    expect(checkAnyPermission([], ['x', 'y'], true)).toBe(true)
+  it('does not bypass when isSuperAdmin is true', () => {
+    expect(checkAnyPermission([], ['x', 'y'])).toBe(false)
   })
 })
 
@@ -92,8 +92,8 @@ describe('checkAllPermissions', () => {
     expect(checkAllPermissions([], [])).toBe(true)
   })
 
-  it('bypasses when isSuperAdmin is true', () => {
-    expect(checkAllPermissions([], ['x', 'y', 'z'], true)).toBe(true)
+  it('does not bypass when isSuperAdmin is true', () => {
+    expect(checkAllPermissions([], ['x', 'y', 'z'])).toBe(false)
   })
 })
 
@@ -223,17 +223,16 @@ describe('expandWithMenuAncestors', () => {
 
 describe('checkPermissionWithGuard', () => {
   it('returns false when authorizationLoaded is false, regardless of permissions', () => {
-    expect(checkPermissionWithGuard(['platform:iam:read'], 'platform:iam:read', false, false)).toBe(false)
+    expect(checkPermissionWithGuard(['platform:iam:read'], 'platform:iam:read', false)).toBe(false)
   })
 
   it('returns false when authorizationLoaded is false even for super admin', () => {
-    expect(checkPermissionWithGuard([], 'platform:iam:read', true, false)).toBe(false)
+    expect(checkPermissionWithGuard([], 'platform:iam:read', false)).toBe(false)
   })
 
   it('behaves like checkPermission when authorizationLoaded is true', () => {
-    expect(checkPermissionWithGuard(['platform:iam:read'], 'platform:iam:read', false, true)).toBe(true)
-    expect(checkPermissionWithGuard([], 'platform:iam:read', false, true)).toBe(false)
-    expect(checkPermissionWithGuard([], 'platform:iam:read', true, true)).toBe(true)
+    expect(checkPermissionWithGuard(['platform:iam:read'], 'platform:iam:read', true)).toBe(true)
+    expect(checkPermissionWithGuard([], 'platform:iam:read', true)).toBe(false)
   })
 
   it('defaults authorizationLoaded to true (backward compat)', () => {

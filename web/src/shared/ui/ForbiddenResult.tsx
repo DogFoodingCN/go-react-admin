@@ -23,7 +23,7 @@ export function ForbiddenResult({
       extra={
         <Button
           type="primary"
-          onClick={() => (onBack ? onBack() : navigate('/platform/dashboard'))}
+          onClick={() => (onBack ? onBack() : navigate('/'))}
         >
           返回工作台
         </Button>
