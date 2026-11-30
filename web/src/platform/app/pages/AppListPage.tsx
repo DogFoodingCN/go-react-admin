@@ -4,6 +4,7 @@ import type { ProColumns } from '@ant-design/pro-components'
 import { Modal, Popconfirm, Tag, message } from 'antd'
 import { PageContainer } from '@/shared/ui/PageContainer'
 import { EmptyState } from '@/shared/ui/EmptyState'
+import { Access } from '@/shared/access/Access'
 
 type AppRow = {
   code: string
@@ -60,21 +61,24 @@ export function AppListPage() {
       render: (_, row) =>
         row.enabled
           ? [
-              <Popconfirm
-                key="disable"
-                title="停用应用"
-                description={`确认停用「${row.name}」？`}
-                okText="停用"
-                cancelText="取消"
-                onConfirm={() => toggleApp(row)}
-              >
-                <a>停用</a>
-              </Popconfirm>,
+              <Access key="disable" code="platform:app:btn:update">
+                <Popconfirm
+                  title="停用应用"
+                  description={`确认停用「${row.name}」？`}
+                  okText="停用"
+                  cancelText="取消"
+                  onConfirm={() => toggleApp(row)}
+                >
+                  <a>停用</a>
+                </Popconfirm>
+              </Access>,
             ]
           : [
-              <a key="enable" onClick={() => confirmEnable(row)}>
-                开通
-              </a>,
+              <Access key="enable" code="platform:app:btn:update">
+                <a onClick={() => confirmEnable(row)}>
+                  开通
+                </a>
+              </Access>,
             ],
     },
   ]

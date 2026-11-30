@@ -27,6 +27,8 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
+      // Full logout on any 401: stale/invalid credential — clear everything so
+      // RequireAuth detects token=null and redirects to /login automatically.
       useAuthStore.getState().clearAuth()
     }
     return Promise.reject(error)

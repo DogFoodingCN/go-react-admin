@@ -5,6 +5,7 @@ import { App, Button, Tag } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { PageContainer } from '@/shared/ui/PageContainer'
 import { EmptyState } from '@/shared/ui/EmptyState'
+import { Access } from '@/shared/access/Access'
 import { getApiErrorMessage } from '@/shared/setup/api'
 import {
   createTenant,
@@ -42,15 +43,16 @@ export function TenantListPage() {
       valueType: 'option',
       width: 100,
       render: (_, row) => [
-        <a
-          key="edit"
-          onClick={() => {
-            setEditing(row)
-            setModalOpen(true)
-          }}
-        >
-          编辑
-        </a>,
+        <Access key="edit" code="platform:tenant:btn:update">
+          <a
+            onClick={() => {
+              setEditing(row)
+              setModalOpen(true)
+            }}
+          >
+            编辑
+          </a>
+        </Access>,
       ],
     },
   ]
@@ -102,17 +104,18 @@ export function TenantListPage() {
           }
         }}
         toolBarRender={() => [
-          <Button
-            key="create"
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => {
-              setEditing(null)
-              setModalOpen(true)
-            }}
-          >
-            新建租户
-          </Button>,
+          <Access key="create" code="platform:tenant:btn:create">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setEditing(null)
+                setModalOpen(true)
+              }}
+            >
+              新建租户
+            </Button>
+          </Access>,
         ]}
       />
       <TenantFormModal

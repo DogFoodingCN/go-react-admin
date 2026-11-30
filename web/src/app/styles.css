@@ -621,14 +621,16 @@ body {
 }
 
 .sidebar-exact-menu {
-  position: relative;
-  height: 21.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  max-height: calc(100vh - 13rem);
+  padding-top: 0.875rem;
+  overflow-y: auto;
 }
 
-.sidebar-exact-menu button {
-  position: absolute;
-  top: 0.875rem;
-  left: 0;
+.sidebar-exact-menu__item {
+  position: relative;
   display: flex;
   align-items: center;
   width: calc(100% - 0.375rem);
@@ -643,26 +645,31 @@ body {
   font: inherit;
   font-size: 0.875rem;
   text-align: left;
+  text-decoration: none;
 }
 
-.sidebar-exact-menu button:nth-child(2) { top: 4.3125rem; }
-.sidebar-exact-menu button:nth-child(3) { top: 7.75rem; }
-.sidebar-exact-menu button:nth-child(4) { top: 11.1875rem; }
-.sidebar-exact-menu button:nth-child(5) { top: 14.625rem; }
-.sidebar-exact-menu button:nth-child(6) { top: 18.0625rem; }
-
-.sidebar-exact-menu button.is-selected {
+.sidebar-exact-menu__item.is-selected {
   background: linear-gradient(90deg, #0877f9 0%, #176fe8 100%);
   color: #e9f1ff;
   font-weight: 700;
 }
 
-.sidebar-exact-menu button > span:nth-child(2) {
-  position: absolute;
-  top: 1.0922rem;
-  left: 3.8228rem;
+.sidebar-exact-menu__item > span:nth-child(2) {
   font-size: 0.875rem;
   line-height: 1.0625rem;
+}
+
+.sidebar-exact-menu__children {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-top: 0.25rem;
+}
+
+.sidebar-exact-menu__sub .sidebar-exact-menu__item {
+  height: 2.5rem;
+  padding-left: 3.25rem;
+  font-size: 0.8125rem;
 }
 
 .sidebar-exact-menu__icon {
@@ -680,13 +687,13 @@ body {
   font-size: 0.625rem;
 }
 
-.app-shell .ant-pro-sider-collapsed .sidebar-exact-menu button {
+.app-shell .ant-pro-sider-collapsed .sidebar-exact-menu__item {
   width: 100%;
   justify-content: center;
   padding: 0;
 }
 
-.app-shell .ant-pro-sider-collapsed .sidebar-exact-menu button > span:not(.sidebar-exact-menu__icon),
+.app-shell .ant-pro-sider-collapsed .sidebar-exact-menu__item > span:not(.sidebar-exact-menu__icon),
 .app-shell .ant-pro-sider-collapsed .sidebar-exact-menu__arrow,
 .app-shell .ant-pro-sider-collapsed::after {
   display: none;

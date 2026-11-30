@@ -54,10 +54,9 @@ func AuthJWT(jwtMgr *authjwt.Manager) gin.HandlerFunc {
 			if tenantID == "" {
 				tenantID = claims.TenantID
 			}
-			if tenantID == "" {
-				response.Unauthorized(c, "missing tenant")
-				return
-			}
+			// No 401 for missing tenant: platform users access platform routes
+			// without a tenant header. Tenant-scoped routes enforce tenant
+			// context via RequireTenantRole middleware (returns 403).
 		}
 
 		ctx := apctx.WithUser(c.Request.Context(), userID, userName)

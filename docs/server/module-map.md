@@ -18,6 +18,7 @@
 | authjwt | `internal/shared/authjwt` | ready |
 | ctx | `internal/shared/ctx` | ready |
 | db | `internal/shared/db` | ready |
+| migrate | `internal/shared/migrate` | ready（版本化 SQL、同会话 advisory lock、重复执行幂等） |
 | response / errors / pagination | `internal/shared/*` | ready |
 
 ## Platform（均含 module + handler/service/repo）
@@ -29,7 +30,7 @@
 | auth | `internal/platform/auth` | `POST /api/v1/auth/login` | ready（有 platform_users 时 bcrypt；无 DB 仍 stub） |
 | tenant | `internal/platform/tenant` | `GET/POST /api/v1/platform/tenants` · `GET/PATCH /:id` | ready（DB 空时 stub） |
 | app | `internal/platform/app` | `GET /api/v1/platform/apps` | example |
-| iam | `internal/platform/iam` | `GET /api/v1/platform/iam/me` | example |
+| iam | `internal/platform/iam` | `/api/v1/platform/iam/me` · `/resources/*` · `/roles/*` · `/users/*/roles` | ready（菜单/API/按钮资源树、双作用域角色、用户授权、审计） |
 | audit | `internal/platform/audit` | `GET /api/v1/platform/audit` | example |
 | setting | — | — | planned |
 
@@ -37,4 +38,11 @@
 
 | app_code | 路径 | HTTP | 状态 |
 |----------|------|------|------|
-| demo | `internal/apps/demo` | `GET /api/v1/apps/demo/items` | example |
+| demo | `internal/apps/demo` | `/api/v1/apps/demo/items/*` | ready（租户角色 + API 权限中间件） |
+
+## RBAC 安全边界
+
+- 平台路由只使用平台角色鉴权；租户路由只使用当前租户角色鉴权。
+- 内置平台超管拥有全部有效资源，角色本身不可修改、停用或删除。
+- 非超管只能委派自己持有的角色和资源，且不能删除目标已有的更高权限。
+- 启动及首次 Setup 均自动执行 RBAC 迁移；空库和重复执行已用 PostgreSQL 验证。

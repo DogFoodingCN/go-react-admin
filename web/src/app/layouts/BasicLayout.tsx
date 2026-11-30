@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ProLayout } from '@ant-design/pro-components'
+import type { MenuDataItem } from '@ant-design/pro-components'
 import { App, Avatar, Badge, Button, Dropdown, Empty, Popover, Space, Typography } from 'antd'
 import {
   BellOutlined,
@@ -15,7 +16,42 @@ import {
 } from '@ant-design/icons'
 import { useAuthStore } from '@/shared/auth/auth-store'
 import { useTenantStore } from '@/shared/tenant/tenant-store'
-import { defaultMenuData } from '@/app/layouts/menu-config'
+import { getMe } from '@/platform/iam/api'
+import { menuNodesToRoutes } from './menu-utils'
+
+/** Recursively render sidebar menu items with child support. */
+function renderMenuItems(
+  items: MenuDataItem[],
+  pathname: string,
+  depth = 0,
+): React.ReactNode {
+  return items.map((item) => {
+    const isDashboard = item.path === '/platform/dashboard'
+    const selected = isDashboard
+      ? pathname === item.path
+      : Boolean(item.path && pathname.startsWith(item.path))
+    const hasChildren = Boolean(item.children?.length)
+
+    return (
+      <div key={item.path} className={depth > 0 ? 'sidebar-exact-menu__sub' : undefined}>
+        <Link
+          className={`sidebar-exact-menu__item${selected ? ' is-selected' : ''}`}
+          to={item.path || '/'}
+          aria-current={selected ? 'page' : undefined}
+        >
+          <span className="sidebar-exact-menu__icon">{item.icon}</span>
+          <span>{item.name}</span>
+          {hasChildren ? <DownOutlined className="sidebar-exact-menu__arrow" /> : null}
+        </Link>
+        {hasChildren && (
+          <div className="sidebar-exact-menu__children">
+            {renderMenuItems(item.children!, pathname, depth + 1)}
+          </div>
+        )}
+      </div>
+    )
+  })
+}
 
 export function BasicLayout() {
   const { message } = App.useApp()
@@ -23,9 +59,46 @@ export function BasicLayout() {
   const location = useLocation()
   const [collapsed, setCollapsed] = useState(false)
   const userName = useAuthStore((s) => s.userName)
+  const token = useAuthStore((s) => s.token)
+  const menuTree = useAuthStore((s) => s.menuTree)
   const clearAuth = useAuthStore((s) => s.clearAuth)
+  const setMe = useAuthStore((s) => s.setMe)
+  const clearAuthorization = useAuthStore((s) => s.clearAuthorization)
+  const startAuthorizationLoad = useAuthStore((s) => s.startAuthorizationLoad)
   const tenantName = useTenantStore((s) => s.tenantName)
+  const tenantId = useTenantStore((s) => s.tenantId)
   const clearTenant = useTenantStore((s) => s.clearTenant)
+
+  // Request-generation counter: each new fetch increments this; stale callbacks
+  // compare their captured gen with the current ref and discard if they differ.
+  const fetchGenRef = useRef(0)
+
+  // Single effect: re-fetch /me whenever token or tenantId changes.
+  // startAuthorizationLoad clears stale state before every fetch, ensuring
+  // guards stay closed until the new /me response arrives.
+  useEffect(() => {
+    if (!token) return
+
+    startAuthorizationLoad()
+    const gen = ++fetchGenRef.current
+
+    getMe()
+      .then((me) => {
+        if (gen !== fetchGenRef.current) return  // stale — a newer request is in-flight
+        setMe(me)
+      })
+      .catch(() => {
+        if (gen !== fetchGenRef.current) return  // stale
+        // /me failed — fail-closed: guard unlocks but permissions are empty
+        clearAuthorization()
+      })
+  // Dependencies: token and tenantId trigger a fresh /me; store actions are stable.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, tenantId])
+
+  // Fail-closed: authenticated users always use backend menu only.
+  // Empty backend menu → empty navigation (never fall back to static list).
+  const menuData: MenuDataItem[] = menuNodesToRoutes(menuTree)
 
   return (
     <div className="app-shell">
@@ -55,39 +128,12 @@ export function BasicLayout() {
           },
         }}
         location={{ pathname: location.pathname }}
-        route={{ path: '/', routes: defaultMenuData }}
+        route={{ path: '/', routes: menuData }}
         contentStyle={{ margin: 0, padding: 0 }}
         menuContentRender={() => (
           <nav className="sidebar-exact-menu" aria-label="主导航">
-            {defaultMenuData.map((item) => {
-              const selected =
-                item.path === '/platform/dashboard'
-                  ? location.pathname === item.path
-                  : Boolean(item.path && location.pathname.startsWith(item.path))
-              return (
-                <button
-                  className={selected ? 'is-selected' : undefined}
-                  type="button"
-                  key={item.path}
-                  onClick={() => item.path && navigate(item.path)}
-                >
-                  <span className="sidebar-exact-menu__icon">{item.icon}</span>
-                  <span>{item.name}</span>
-                  {item.children?.length ? <DownOutlined className="sidebar-exact-menu__arrow" /> : null}
-                </button>
-              )
-            })}
+            {renderMenuItems(menuData, location.pathname)}
           </nav>
-        )}
-        menuItemRender={(item, dom) => (
-          <a
-            onClick={(e) => {
-              e.preventDefault()
-              if (item.path) navigate(item.path)
-            }}
-          >
-            {dom}
-          </a>
         )}
       >
         <div className="shell-main">

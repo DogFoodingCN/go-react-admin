@@ -7,9 +7,8 @@
 | 模块 | 路径 | 状态 |
 |------|------|------|
 | 入口 / Providers | `src/main.tsx`, `src/app/providers.tsx` | ready |
-| 路由 | `src/app/router.tsx` | ready（Setup 闸门） |
-| 布局（ProLayout 适配） | `src/app/layouts/BasicLayout.tsx` | ready |
-| 静态菜单（待换后端） | `src/app/layouts/menu-config.tsx` | ready |
+| 路由 | `src/app/router.tsx` | ready（Setup 闸门 + 权限守卫） |
+| 布局（ProLayout 适配） | `src/app/layouts/BasicLayout.tsx` | ready（后端动态菜单、空菜单 fail-closed） |
 
 ### App shell / Figma 04 Patterns 对齐
 
@@ -38,7 +37,7 @@
 | 租户管理 | `src/platform/tenant/` | ready（列表/创建/编辑接 API） |
 | 品牌壳 | `src/shared/ui/AuthBrandLayout.tsx` | ready（`AuthEntryShell` 登录/Setup 入口共用；`SetupWizardShell` 向导） |
 | 应用开通 | `src/platform/app/pages/` | ready（开通/停用） |
-| 用户角色 | `src/platform/iam/pages/` | ready（Tabs 用户/角色） |
+| 用户角色 | `src/platform/iam/pages/` | ready（用户角色、角色 CRUD/授权、菜单/API/按钮资源树 CRUD） |
 | 审计 | `src/platform/audit/pages/` | ready（筛选 + 表） |
 
 ## App UI
@@ -52,9 +51,9 @@
 | 模块 | 路径 | 状态 |
 |------|------|------|
 | api client | `src/shared/api/client.ts` | ready |
-| auth store / 守卫 | `src/shared/auth/` | ready |
+| auth store / 守卫 | `src/shared/auth/` | ready（仅持久化凭证；`/me` 加载前 fail-closed） |
 | tenant store | `src/shared/tenant/tenant-store.ts` | ready |
-| access（权限） | `src/shared/access/usePermission.ts` | ready（占位） |
+| access（权限） | `src/shared/access/` | ready（路由、按钮守卫与平台超管绕过） |
 | ui 封装 | `src/shared/ui/` | ready（PageContainer / EmptyState / ForbiddenResult / AuthBrandLayout） |
 | rem 工具 | `src/shared/style/rem.ts` | ready |
 | setup 闸门 | `src/shared/setup/` | ready |
